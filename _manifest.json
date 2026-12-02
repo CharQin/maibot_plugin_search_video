@@ -1,0 +1,43 @@
+{
+  "manifest_version": 2,
+  "id": "local.search-video",
+  "version": "1.0.2",
+  "name": "搜索视频",
+  "description": "基于饰乐（Zhalstar）的 AstrBot 原作 astrbot_plugin_search_video 适配的 MaiBot 版。搜索 B 站和抖音视频，支持序号选片和麦麦自动选片。",
+  "author": {
+    "name": "饰乐（原作） / MaiBot 本地适配",
+    "url": "https://github.com/Zhalstar"
+  },
+  "license": "AGPL-3.0",
+  "urls": {
+    "repository": "https://github.com/Zhalstar/astrbot_plugin_search_video",
+    "homepage": "https://github.com/Zhalstar/astrbot_plugin_search_video"
+  },
+  "host_application": {
+    "min_version": "1.4.9",
+    "max_version": "1.4.99"
+  },
+  "sdk": {
+    "min_version": "2.23.0",
+    "max_version": "2.99.99"
+  },
+  "dependencies": [],
+  "capabilities": [
+    "send.text",
+    "send.image",
+    "send.custom",
+    "llm.generate"
+  ],
+  "i18n": {
+    "default_locale": "zh-CN",
+    "supported_locales": [
+      "zh-CN"
+    ]
+  },
+  "display": {
+    "icon": {
+      "type": "local",
+      "value": "logo.png"
+    }
+  }
+}

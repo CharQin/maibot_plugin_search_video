@@ -1,0 +1,2 @@
+# MaiBot 1.4.9 基础镜像已提供 aiohttp、Pillow 和 imageio-ffmpeg。
+# 本插件没有额外的 Python 包依赖。

@@ -1,0 +1,13 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# 本地运行配置（可能包含 Cookie 等敏感信息）
+config.toml
+
+# 发布包与系统文件
+*.zip
+.DS_Store
+Thumbs.db
