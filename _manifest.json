@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "local.search-video",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "name": "搜索视频",
   "description": "基于饰乐（Zhalstar）的 AstrBot 原作 astrbot_plugin_search_video 适配的 MaiBot 版。搜索 B 站和抖音视频，支持序号选片和麦麦自动选片。",
   "author": {
@@ -12,7 +12,8 @@
   "urls": {
     "repository": "https://github.com/CharQin/maibot_plugin_search_video",
     "homepage": "https://github.com/Zhalstar/astrbot_plugin_search_video",
-    "issues": "https://github.com/CharQin/maibot_plugin_search_video/issues"
+    "issues": "https://github.com/CharQin/maibot_plugin_search_video/issues",
+    "documentation": "https://github.com/CharQin/maibot_plugin_search_video/blob/main/README.md"
   },
   "host_application": {
     "min_version": "1.4.9",
@@ -40,5 +41,6 @@
       "type": "local",
       "value": "logo.png"
     }
-  }
+  },
+  "plugin_type": "media"
 }

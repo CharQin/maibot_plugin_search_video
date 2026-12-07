@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import logging
 import shutil
+import time
 from abc import ABC, abstractmethod
 from io import BytesIO
 from pathlib import Path
@@ -24,9 +25,16 @@ logger = logging.getLogger(__name__)
 class BaseVideoSearcher(ABC):
     platform_key: str = ""
     platform_label: str = ""
+    cover_cache_max_files = 512
+    cover_cache_max_age = 30 * 24 * 60 * 60
+    cover_cache_prune_interval = 60 * 60
+    max_cover_bytes = 8 * 1024 * 1024
 
     def __init__(self, config: PluginConfig) -> None:
         self.cfg = config
+        self._last_cache_prune = 0.0
+        self._cache_writes_since_prune = 0
+        self._cache_prune_lock = asyncio.Lock()
 
     async def close(self) -> None:
         return None
@@ -56,14 +64,16 @@ class BaseVideoSearcher(ABC):
 
     async def fetch_cover_image(self, url: str) -> Image.Image:
         normalized_url = self.normalize_cover_url(url)
-        if not normalized_url:
-            raise ValueError("empty cover url")
+        if not normalized_url.startswith(("http://", "https://")):
+            raise ValueError("invalid cover url")
 
         cache_path = self._cover_cache_path(normalized_url)
         if cache_path.exists():
             try:
                 with Image.open(cache_path) as cached:
-                    return cached.convert("RGB")
+                    cover = cached.convert("RGB")
+                cache_path.touch()
+                return cover
             except OSError:
                 pass  # 忽略损坏的旧缓存；校验并原子替换。
 
@@ -72,8 +82,13 @@ class BaseVideoSearcher(ABC):
             headers=self.build_cover_headers(normalized_url),
         ) as response:
             response.raise_for_status()
+            content_length = self.safe_int(response.headers.get("Content-Length"))
+            if content_length > self.max_cover_bytes:
+                raise ValueError("cover image is too large")
             data = await response.read()
 
+        if not data or len(data) > self.max_cover_bytes:
+            raise ValueError("cover image is empty or too large")
         with Image.open(BytesIO(data)) as decoded:
             cover = decoded.convert("RGB")
         temp = cache_path.with_suffix("." + uuid4().hex + ".part")
@@ -82,6 +97,8 @@ class BaseVideoSearcher(ABC):
             temp.replace(cache_path)
         finally:
             temp.unlink(missing_ok=True)
+        self._cache_writes_since_prune += 1
+        await self._maybe_prune_cover_cache()
         return cover
 
     def normalize_cover_url(self, url: str) -> str:
@@ -112,6 +129,15 @@ class BaseVideoSearcher(ABC):
                 f"{self.__class__.__name__} has no available client session"
             )
         return session
+
+    @staticmethod
+    def is_mp4_file(path: Path) -> bool:
+        try:
+            with path.open("rb") as file:
+                header = file.read(12)
+        except OSError:
+            return False
+        return len(header) >= 8 and header[4:8] == b"ftyp"
 
     @staticmethod
     def format_duration(seconds: int) -> str:
@@ -177,7 +203,7 @@ class BaseVideoSearcher(ABC):
         self, input_files: list[Path], output_file: Path
     ) -> None:
         if len(input_files) == 1:
-            shutil.copyfile(input_files[0], output_file)
+            await asyncio.to_thread(shutil.copyfile, input_files[0], output_file)
             return
 
         concat_file = output_file.with_name(output_file.name + ".concat.txt")
@@ -227,15 +253,80 @@ class BaseVideoSearcher(ABC):
             "error",
             *args,
             stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
         )
+        stderr = b""
         try:
-            if await process.wait():
-                raise RuntimeError("FFmpeg 处理视频失败")
+            _, stderr = await process.communicate()
         finally:
             if process.returncode is None:
-                process.kill()
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
                 await process.wait()
+
+        if process.returncode:
+            detail = stderr.decode("utf-8", "replace").strip()
+            if len(detail) > 2000:
+                detail = detail[-2000:]
+            message = f"FFmpeg 处理视频失败（退出码 {process.returncode}）"
+            if detail:
+                message += f"：{detail}"
+            logger.warning(message)
+            raise RuntimeError(message)
+
+    async def _maybe_prune_cover_cache(self) -> None:
+        now = time.monotonic()
+        if (
+            self._cache_writes_since_prune < 64
+            and now - self._last_cache_prune < self.cover_cache_prune_interval
+        ):
+            return
+        async with self._cache_prune_lock:
+            now = time.monotonic()
+            if (
+                self._cache_writes_since_prune < 64
+                and now - self._last_cache_prune < self.cover_cache_prune_interval
+            ):
+                return
+            self._cache_writes_since_prune = 0
+            self._last_cache_prune = now
+            await asyncio.to_thread(self._prune_cover_cache)
+
+    def _prune_cover_cache(self, *, now: float | None = None) -> None:
+        """限制封面缓存数量和部分文件寿命，避免长期运行占满磁盘。"""
+        current = time.time() if now is None else now
+        active: list[tuple[float, Path]] = []
+        try:
+            paths = list(self.cfg.renderer_dir.iterdir())
+        except OSError:
+            return
+
+        for path in paths:
+            try:
+                if not path.is_file():
+                    continue
+                stat = path.stat()
+            except OSError:
+                continue
+
+            if path.suffix == ".part":
+                if current - stat.st_mtime > 24 * 60 * 60:
+                    path.unlink(missing_ok=True)
+                continue
+            if path.suffix.lower() not in {".jpg", ".jpeg"}:
+                continue
+            if current - stat.st_mtime > self.cover_cache_max_age:
+                path.unlink(missing_ok=True)
+                continue
+            active.append((stat.st_mtime, path))
+
+        overflow = len(active) - self.cover_cache_max_files
+        if overflow <= 0:
+            return
+        for _, path in sorted(active)[:overflow]:
+            path.unlink(missing_ok=True)
 
     def _cover_cache_path(self, url: str) -> Path:
         name = hashlib.md5(url.encode("utf-8")).hexdigest() + ".jpg"

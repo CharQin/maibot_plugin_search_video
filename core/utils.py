@@ -11,16 +11,29 @@ def html_to_text(value: object) -> str:
 
 
 def duration_to_seconds(duration_str):
-    """将视频时长从 'HH:MM:SS'、'MM:SS' 或 'SS' 格式转换为秒"""
-    if not duration_str:
+    """将视频时长转换为秒，无法解析时返回 0。"""
+    if duration_str is None or isinstance(duration_str, bool):
         return 0
-    seconds = 0
-    parts = duration_str.split(":")
-    for i, part in enumerate(reversed(parts)):
-        if i == 0:
-            seconds += int(part)
-        elif i == 1:
-            seconds += int(part) * 60
-        elif i == 2:
-            seconds += int(part) * 3600
-    return seconds
+    if isinstance(duration_str, (int, float)):
+        try:
+            return max(0, int(duration_str))
+        except (OverflowError, ValueError):
+            return 0
+
+    parts = str(duration_str).strip().split(":")
+    if not 1 <= len(parts) <= 3:
+        return 0
+    try:
+        values = [int(part.strip()) for part in parts]
+    except (TypeError, ValueError):
+        return 0
+    if any(value < 0 for value in values):
+        return 0
+
+    if len(values) == 3:
+        hours, minutes, seconds = values
+        return hours * 3600 + minutes * 60 + seconds
+    if len(values) == 2:
+        minutes, seconds = values
+        return minutes * 60 + seconds
+    return values[0]

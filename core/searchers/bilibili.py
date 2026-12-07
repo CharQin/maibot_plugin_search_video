@@ -86,9 +86,14 @@ class BilibiliSearcher(BaseVideoSearcher):
                 continue
 
             if data.get("code") == 0:
-                rows = data.get("data", {}).get("result", [])[:count]
+                payload = data.get("data")
+                search_data = payload if isinstance(payload, dict) else {}
+                result = search_data.get("result")
+                rows = result[:count] if isinstance(result, list) else []
                 normalized: list[VideoItem] = []
                 for row in rows:
+                    if not isinstance(row, dict):
+                        continue
                     item = self._normalize_search_item(row)
                     if item is not None:
                         normalized.append(item)
@@ -120,9 +125,13 @@ class BilibiliSearcher(BaseVideoSearcher):
             {"bvid": video_id},
             headers=video_headers,
         )
-        cid = self.safe_int(
-            view_info.get("cid") or ((view_info.get("pages") or [{}])[0].get("cid"))
+        pages = view_info.get("pages")
+        first_page = (
+            next((page for page in pages if isinstance(page, dict)), {})
+            if isinstance(pages, list)
+            else {}
         )
+        cid = self.safe_int(view_info.get("cid") or first_page.get("cid"))
         if not cid:
             raise ValueError(f"B站视频缺少 cid：{video_id}")
 
@@ -284,18 +293,28 @@ class BilibiliSearcher(BaseVideoSearcher):
     def _select_video_stream(cls, streams: Any) -> dict[str, Any] | None:
         if not isinstance(streams, list):
             return None
-        candidates = [
-            stream
-            for stream in streams
-            if isinstance(stream, dict) and cls._is_avc_stream(stream)
-        ]
+        candidates = [stream for stream in streams if isinstance(stream, dict)]
         if not candidates:
             return None
-        preferred = [
-            stream for stream in candidates if cls.safe_int(stream.get("quality")) <= 64
+
+        # QQ/OneBot 对 AVC 的兼容性最好；仅在完全没有 AVC 时回退到其他编码。
+        avc = [stream for stream in candidates if cls._is_avc_stream(stream)]
+        preferred_avc = [
+            stream for stream in avc if cls.safe_int(stream.get("quality")) <= 64
         ]
+        if preferred_avc:
+            selected = preferred_avc
+        elif avc:
+            selected = avc
+        else:
+            preferred = [
+                stream
+                for stream in candidates
+                if cls.safe_int(stream.get("quality")) <= 64
+            ]
+            selected = preferred or candidates
         return max(
-            preferred or candidates,
+            selected,
             key=lambda stream: (
                 cls.safe_int(stream.get("quality")),
                 cls.safe_int(stream.get("bandwidth")),
@@ -338,7 +357,7 @@ class BilibiliSearcher(BaseVideoSearcher):
         urls: list[str] = []
         for key in ("baseUrl", "base_url", "url", "backupUrl", "backup_url"):
             value = stream.get(key)
-            candidates = value if isinstance(value, list) else [value]
+            candidates = value if isinstance(value, (list, tuple)) else [value]
             for candidate in candidates:
                 if isinstance(candidate, str) and candidate.strip():
                     url = candidate.strip()
@@ -392,10 +411,13 @@ class BilibiliSearcher(BaseVideoSearcher):
         text: str,
         content_type: str | None,
     ) -> dict[str, Any]:
-        if content_type and "json" in content_type.lower():
-            return json.loads(text)
-        if text.lstrip().startswith("{"):
-            return json.loads(text)
+        if (
+            content_type and "json" in content_type.lower()
+        ) or text.lstrip().startswith("{"):
+            payload = json.loads(text)
+            if not isinstance(payload, dict):
+                raise ValueError("B站搜索接口返回内容不是 JSON 对象")
+            return payload
         preview = " ".join(text.strip().split())[:160]
         raise ValueError(
             "unexpected bilibili search response content type: "

@@ -98,7 +98,9 @@ class VideoCardRenderer:
             )
             gradient_draw = ImageDraw.Draw(alpha_gradient)
             for y in range(theme.gradient_height):
-                alpha = int(theme.gradient_max_alpha * (y / theme.gradient_height))
+                alpha = int(
+                    theme.gradient_max_alpha * ((y + 1) / theme.gradient_height)
+                )
                 gradient_draw.line([(0, y), (theme.card_width, y)], fill=alpha)
 
             overlay = Image.new(
@@ -119,19 +121,17 @@ class VideoCardRenderer:
                 font=font,
                 fill=theme.overlay_text_color,
             )
+            duration = str(video.get("duration") or "0:00")
+            duration_width = draw.textlength(duration, font=font)
             draw.text(
-                (theme.card_width - 60, theme.thumb_height - 20),
-                str(video.get("duration") or "0:00"),
+                (theme.card_width - 8 - duration_width, theme.thumb_height - 20),
+                duration,
                 font=font,
                 fill=theme.overlay_text_color,
             )
 
             raw_title = html_to_text(video.get("title"))
-            title = (
-                raw_title[:18] + "\n" + raw_title[18:36] + "..."
-                if len(raw_title) > 36
-                else raw_title[:18] + "\n" + raw_title[18:]
-            )
+            title = self._fit_title(draw, raw_title, theme.card_width - 16, font)
             draw.text(
                 (8, theme.thumb_height + 8),
                 title,
@@ -139,16 +139,24 @@ class VideoCardRenderer:
                 fill=theme.title_color,
             )
 
+            author = self._ellipsize(
+                draw,
+                self._build_author_text(video),
+                theme.card_width - 16,
+                font,
+            )
             draw.text(
                 (8, theme.thumb_height + 60),
-                self._build_author_text(video),
+                author,
                 font=font,
                 fill=theme.sub_text_color,
             )
 
+            index_text = str(index)
+            index_width = draw.textlength(index_text, font=font)
             draw.text(
-                (theme.card_width - 30, theme.card_height - 20),
-                str(index),
+                (theme.card_width - 8 - index_width, theme.card_height - 20),
+                index_text,
                 font=font,
                 fill=theme.sub_text_color,
             )
@@ -164,7 +172,7 @@ class VideoCardRenderer:
             return card
 
         except (ValueError, OSError, TypeError) as exc:
-            logger.error(f"render card failed: {exc}")
+            logger.error("render card failed: %s", exc)
             return Image.new(
                 "RGBA",
                 (self.theme.card_width, self.theme.card_height),
@@ -213,6 +221,60 @@ class VideoCardRenderer:
         buffer = BytesIO()
         final_image.save(buffer, format="JPEG", quality=self.cfg.jpeg_quality)
         return buffer.getvalue()
+
+    @staticmethod
+    def _take_line(
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        max_width: float,
+        font: ImageFont.FreeTypeFont,
+    ) -> tuple[str, str]:
+        if not text:
+            return "", ""
+        width = 0.0
+        split_at = 0
+        for index, char in enumerate(text):
+            char_width = draw.textlength(char, font=font)
+            if split_at and width + char_width > max_width:
+                break
+            width += char_width
+            split_at = index + 1
+        return text[:split_at], text[split_at:].lstrip()
+
+    @classmethod
+    def _fit_title(
+        cls,
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        max_width: float,
+        font: ImageFont.FreeTypeFont,
+        max_lines: int = 2,
+    ) -> str:
+        remaining = text
+        lines: list[str] = []
+        for line_index in range(max_lines):
+            if not remaining:
+                break
+            line, remaining = cls._take_line(draw, remaining, max_width, font)
+            if line_index == max_lines - 1 and remaining:
+                line = cls._ellipsize(draw, line + "…", max_width, font)
+            lines.append(line)
+        return "\n".join(lines) or "无标题"
+
+    @staticmethod
+    def _ellipsize(
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        max_width: float,
+        font: ImageFont.FreeTypeFont,
+    ) -> str:
+        if draw.textlength(text, font=font) <= max_width:
+            return text
+        ellipsis = "…"
+        trimmed = text
+        while trimmed and draw.textlength(trimmed + ellipsis, font=font) > max_width:
+            trimmed = trimmed[:-1]
+        return trimmed.rstrip() + ellipsis
 
     @staticmethod
     def _build_author_text(video: dict) -> str:

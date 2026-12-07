@@ -151,8 +151,13 @@ class SearchVideoPlugin(MaiBotPlugin):
     async def selection(self, message=None, **kwargs):
         if not self.menus or not isinstance(message, dict) or message.get("is_notify"):
             return {"action": "continue"}
-        user = (message.get("message_info", {}).get("user_info") or {}).get("user_id")
-        key = (message.get("session_id"), user)
+        message_info = message.get("message_info")
+        if not isinstance(message_info, dict):
+            return {"action": "continue"}
+        user_info = message_info.get("user_info")
+        if not isinstance(user_info, dict):
+            return {"action": "continue"}
+        key = (message.get("session_id"), user_info.get("user_id"))
         menu = self.menus.get(key)
         if not menu or not menu.videos:
             return {"action": "continue"}

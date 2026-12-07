@@ -175,6 +175,8 @@ class VideoService:
                     vid, output_dir=tmp, video_item=item
                 )
                 if path and path.is_file() and path.stat().st_size:
+                    if not searcher.is_mp4_file(path):
+                        raise ValueError("下载内容不是有效 MP4")
                     return path
                 raise OSError("未下载到视频")
             except FileNotFoundError:  # 例如 FFmpeg 不在 PATH，重试不会修复。
