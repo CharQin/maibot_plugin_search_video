@@ -20,6 +20,9 @@ def clean_title(item):
 
 
 class VideoService:
+    # 两份 Base64 字段合计接近 27 MiB；更小的视频走内联，避免超过 Host 32 MiB 帧限制。
+    inline_video_max_bytes = 10 * 1024**2
+
     def __init__(self, cfg: PluginConfig, ctx):
         self.cfg = cfg
         self.ctx = ctx
@@ -124,7 +127,11 @@ class VideoService:
                 not self.cfg.max_duration
                 or duration_to_seconds(item.get("duration")) > self.cfg.max_duration
             ):
-                await self.ctx.send.text(link, stream)
+                if self.cfg.duration_limit_action == "text":
+                    message = self.cfg.duration_limit_text.strip()
+                    await self.ctx.send.text(message or "该媒体时长超过限制", stream)
+                else:
+                    await self.ctx.send.text(link, stream)
                 return
             if self.cfg.show_download_prompt:
                 await self.ctx.send.text(f"正在下载：{clean_title(item)[:100]}", stream)
@@ -141,23 +148,18 @@ class VideoService:
                             f"视频超过直发大小上限，点这里观看：{link}", stream
                         )
                         return
-                    data = base64.b64encode(
-                        await asyncio.to_thread(path.read_bytes)
-                    ).decode("ascii")
-                    # QQ 官方读 base64，OneBot 读 binary_data_base64。只传一份 content；
-                    # SDK 的 send.custom() 还会重复传 data，可能超过 Host 32 MiB 帧限。
-                    sent = await self.ctx.call_capability(
-                        "send.custom",
-                        message_type="video",
-                        stream_id=stream,
-                        content={
-                            "name": path.name,
-                            "base64": data,
-                            "binary_data_base64": data,
-                        },
-                        storage_message=False,
-                        processed_plain_text="[视频]",
-                    )
+                    if size <= self.inline_video_max_bytes:
+                        sent = await self._send_video_inline(stream, path)
+                    else:
+                        try:
+                            sent = await self._send_video_via_host_file(stream, path)
+                        except Exception as exc:  # noqa: BLE001 - 文件服务不可用时降级为链接
+                            logger.warning(
+                                "大视频文件传输失败 (%s): %s",
+                                platform,
+                                type(exc).__name__,
+                            )
+                            sent = False
                     if not sent:
                         await self.ctx.send.text(
                             f"当前适配器未能发送视频，点这里观看：{link}", stream
@@ -167,6 +169,52 @@ class VideoService:
             await self.ctx.send.text(f"视频处理失败，可直接观看：{link}", stream)
         finally:
             self._inflight.discard(key)
+
+    async def _send_video_inline(self, stream, path):
+        data = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode(
+            "ascii"
+        )
+        # QQ 官方读 base64，OneBot 读 binary_data_base64。只传一份 content；
+        # SDK 的 send.custom() 还会重复传 data，可能超过 Host 32 MiB 帧限。
+        return await self.ctx.call_capability(
+            "send.custom",
+            message_type="video",
+            stream_id=stream,
+            content={
+                "name": path.name,
+                "base64": data,
+                "binary_data_base64": data,
+            },
+            storage_message=False,
+            processed_plain_text="[视频]",
+        )
+
+    async def _send_video_via_host_file(self, stream, path):
+        upload = await self.ctx.files.upload(path, mime_type="video/mp4")
+        if not isinstance(upload, dict):
+            raise TypeError("文件上传结果格式无效")
+        file_ref = str(upload.get("file_ref") or "").strip()
+        if not file_ref:
+            raise ValueError("文件上传结果缺少 file_ref")
+        download = await self.ctx.call_capability("files.download", file_ref=file_ref)
+        if not isinstance(download, dict):
+            raise TypeError("文件下载地址格式无效")
+        url = str(download.get("url") or "").strip()
+        if not url:
+            raise ValueError("文件下载地址为空")
+        return await self.ctx.call_capability(
+            "send.custom",
+            message_type="video",
+            stream_id=stream,
+            content={
+                "name": path.name,
+                "file_ref": file_ref,
+                "url": url,
+                "size": path.stat().st_size,
+            },
+            storage_message=False,
+            processed_plain_text="[视频]",
+        )
 
     async def _download(self, searcher, vid, item, tmp):
         for attempt in range(1 + self.cfg.retry_times):

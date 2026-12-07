@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from maibot_sdk import Field, PluginConfigBase
 
@@ -91,17 +91,41 @@ class SearchSettings(PluginConfigBase):
         description="允许下载发送的视频时长上限，单位为秒",
         json_schema_extra={
             "label": "视频时长上限（秒）",
-            "hint": "超过上限只发送原视频链接；设为 0 表示始终发送链接。",
+            "hint": "超过上限时按下方处理方式执行；设为 0 表示所有视频都按超时长处理。",
+        },
+    )
+    duration_limit_action: Literal["link", "text"] = Field(
+        default="link",
+        description="视频超过时长上限时发送的内容",
+        json_schema_extra={
+            "label": "超时长处理方式",
+            "hint": "可发送原视频链接，或发送下方自定义的超时长提示文字。",
+            "x-widget": "select",
+            "options": [
+                {"value": "link", "label": "发送原视频链接"},
+                {"value": "text", "label": "发送超时长提示文字"},
+            ],
+        },
+    )
+    duration_limit_text: str = Field(
+        default="该媒体时长超过限制",
+        min_length=1,
+        max_length=200,
+        description="选择发送超时长提示文字时使用的内容",
+        json_schema_extra={
+            "label": "超时长提示文字",
+            "placeholder": "该媒体时长超过限制",
+            "hint": "仅在“超时长处理方式”选择“发送超时长提示文字”时发送。",
         },
     )
     max_video_mib: int = Field(
-        default=10,
+        default=50,
         ge=1,
-        le=10,
+        le=50,
         description="允许直接发送的视频文件大小上限，单位为 MiB",
         json_schema_extra={
             "label": "直接发送大小上限（MiB）",
-            "hint": "超过上限时只发送原视频链接，建议不超过 10 MiB。",
+            "hint": "超过上限时发送原视频链接，建议设置为 50 MiB。",
         },
     )
     retry_times: int = Field(
