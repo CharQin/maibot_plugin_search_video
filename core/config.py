@@ -125,7 +125,7 @@ class SearchSettings(PluginConfigBase):
         description="允许直接发送的视频文件大小上限，单位为 MiB",
         json_schema_extra={
             "label": "直接发送大小上限（MiB）",
-            "hint": "超过上限时发送原视频链接，建议设置为 50 MiB。",
+            "hint": "超过上限时发送原视频链接，建议设置为 50 MiB；10–50 MiB 视频需在 MaiBot 中开启文件服务。",
         },
     )
     retry_times: int = Field(

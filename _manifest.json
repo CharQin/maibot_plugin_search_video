@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "local.search-video",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "name": "搜索视频",
   "description": "基于饰乐（Zhalstar）的 AstrBot 原作 astrbot_plugin_search_video 适配的 MaiBot 版。搜索 B 站和抖音视频，支持序号选片和麦麦自动选片。",
   "author": {

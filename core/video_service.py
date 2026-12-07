@@ -148,27 +148,54 @@ class VideoService:
                             f"视频超过直发大小上限，点这里观看：{link}", stream
                         )
                         return
+                    send_error = ""
                     if size <= self.inline_video_max_bytes:
                         sent = await self._send_video_inline(stream, path)
                     else:
                         try:
                             sent = await self._send_video_via_host_file(stream, path)
                         except Exception as exc:  # noqa: BLE001 - 文件服务不可用时降级为链接
+                            send_error = self._exception_detail(exc)
                             logger.warning(
                                 "大视频文件传输失败 (%s): %s",
                                 platform,
-                                type(exc).__name__,
+                                send_error,
                             )
                             sent = False
                     if not sent:
                         await self.ctx.send.text(
-                            f"当前适配器未能发送视频，点这里观看：{link}", stream
+                            self._send_failure_message(link, send_error), stream
                         )
         except Exception as exc:  # noqa: BLE001 - 平台库和适配器异常都应降级为原链接
-            logger.warning("视频处理未完成 (%s): %s", platform, type(exc).__name__)
+            detail = self._exception_detail(exc)
+            logger.warning("视频处理未完成 (%s): %s", platform, detail)
             await self.ctx.send.text(f"视频处理失败，可直接观看：{link}", stream)
         finally:
             self._inflight.discard(key)
+
+    @staticmethod
+    def _exception_detail(exc):
+        message = getattr(exc, "message", "")
+        detail = str(message or exc).strip()
+        return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+
+    @staticmethod
+    def _send_failure_message(link, detail):
+        if any(
+            marker in detail
+            for marker in (
+                "文件服务已关闭",
+                "文件服务关闭",
+                "文件服务未开启",
+                "file service is disabled",
+            )
+        ):
+            return (
+                "MaiBot 文件服务未开启，无法发送大于 10 MiB 的视频。"
+                "请在 MaiBot WebUI 开启“文件服务”后重试，"
+                f"或点这里观看：{link}"
+            )
+        return f"当前适配器未能发送视频，点这里观看：{link}"
 
     async def _send_video_inline(self, stream, path):
         data = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode(
